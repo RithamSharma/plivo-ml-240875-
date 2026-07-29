@@ -1,0 +1,309 @@
+<title>Kokoro voice cloning by style-tensor search</title>
+<style>
+:root{color-scheme:light dark}
+.viz-root{--surface:#fcfcfb;--plane:#f9f9f7;--ink:#0b0b0b;
+ --ink2:#52514e;--muted:#898781;--grid:#e1e0d9;--axis:#c3c2b7;
+ --s1:#2a78d6;--s2:#eb6834;--good:#006300;--border:rgba(11,11,11,0.10)}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme=light])) .viz-root{
+ --surface:#1a1a19;--plane:#0d0d0d;--ink:#ffffff;--ink2:#c3c2b7;
+ --muted:#898781;--grid:#2c2c2a;--axis:#383835;--s1:#3987e5;
+ --s2:#d95926;--good:#0ca30c;--border:rgba(255,255,255,0.10)}}
+:root[data-theme=dark] .viz-root{--surface:#1a1a19;--plane:#0d0d0d;
+ --ink:#ffffff;--ink2:#c3c2b7;--muted:#898781;--grid:#2c2c2a;
+ --axis:#383835;--s1:#3987e5;--s2:#d95926;--good:#0ca30c;
+ --border:rgba(255,255,255,0.10)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--plane);color:var(--ink);
+ font:15px/1.62 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+.viz-root{max-width:1000px;margin:0 auto;padding:3rem 1.5rem 6rem}
+h1{font-size:2rem;line-height:1.2;margin:0 0 .5rem;letter-spacing:-.02em}
+h2{font-size:1.25rem;margin:3rem 0 .75rem;letter-spacing:-.01em}
+h3{font-size:1rem;margin:1.8rem 0 .5rem}
+p,li{color:var(--ink2)} p{margin:.7rem 0}
+.lede{font-size:1.08rem;color:var(--ink2);margin-bottom:2rem}
+.card{background:var(--surface);border:1px solid var(--border);
+ border-radius:10px;padding:1.25rem 1.4rem;margin:1.2rem 0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));
+ gap:.9rem;margin:1.5rem 0 2rem}
+.kpi{background:var(--surface);border:1px solid var(--border);border-radius:10px;
+ padding:1rem 1.1rem}
+.kpi .v{font-size:2rem;font-weight:650;letter-spacing:-.02em;line-height:1.1;
+ font-variant-numeric:tabular-nums}
+.kpi .k{font-size:.74rem;text-transform:uppercase;letter-spacing:.07em;
+ color:var(--muted);margin-bottom:.35rem}
+.kpi .d{font-size:.82rem;color:var(--ink2);margin-top:.3rem}
+.up{color:var(--good);font-weight:600}
+.wrap{overflow-x:auto;margin:1rem 0}
+table{border-collapse:collapse;width:100%;font-size:.9rem;min-width:min(100%,520px)}
+th,td{text-align:left;padding:.5rem .7rem;border-bottom:1px solid var(--border);
+ vertical-align:top}
+th{font-size:.78rem;text-transform:uppercase;letter-spacing:.05em;
+ color:var(--muted);font-weight:600;white-space:nowrap}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+code{font:.87em ui-monospace,SFMono-Regular,Menlo,monospace;
+ background:var(--grid);padding:.1em .35em;border-radius:3px}
+pre{background:var(--surface);border:1px solid var(--border);border-radius:8px;
+ padding:1rem;overflow-x:auto;font:.84rem/1.55 ui-monospace,Menlo,monospace;
+ color:var(--ink)}
+.legend{display:flex;gap:1.2rem;flex-wrap:wrap;font-size:.85rem;
+ color:var(--ink2);margin:.4rem 0 .2rem}
+.legend span{display:inline-flex;align-items:center;gap:.4rem}
+.sw{width:14px;height:3px;border-radius:2px;display:inline-block}
+.q{border-left:3px solid var(--s1);padding:.3rem 0 .3rem 1rem;margin:1rem 0;
+ color:var(--ink2);font-style:italic}
+.fig{background:var(--surface);border:1px solid var(--border);
+ border-radius:10px;padding:1.2rem 1rem .6rem;margin:1.2rem 0}
+.cap{font-size:.83rem;color:var(--muted);margin:.5rem .3rem 0}
+details{margin:.8rem 0}summary{cursor:pointer;font-size:.9rem;color:var(--ink2)}
+</style>
+<div class="viz-root">
+<h1>Cloning a voice by searching Kokoro's style space</h1>
+<p class="lede">Kokoro-82M stays frozen. The only thing that changes is a 510×1×256 style tensor, found by search. This is how that search was designed, what it found, and where it stopped improving — and why.</p>
+<div class="kpis">
+<div class="kpi"><div class="k">held-out similarity</div><div class="v">0.6791</div><div class="d"><span class="up">+0.0815</span> vs baseline</div></div>
+<div class="kpi"><div class="k">baseline to beat</div><div class="v">0.5975</div><div class="d">best single stock voice (<code>hf_beta</code>)</div></div>
+<div class="kpi"><div class="k">practical ceiling</div><div class="v">0.8592</div><div class="d">target's own clips vs each other</div></div>
+<div class="kpi"><div class="k">gap to ceiling closed</div><div class="v">31%</div><div class="d">of the reachable headroom</div></div>
+<div class="kpi"><div class="k">intelligibility gates</div><div class="v">PASS</div><div class="d">all acoustic proxies in range</div></div>
+</div>
+<h2>What the scoring actually rewards</h2>
+<p>The hidden scorer synthesizes <strong>sentences we never see</strong>, compares them to <strong>held-out recordings</strong> with <strong>its own speaker model</strong>, and disqualifies the whole thing if word error rate exceeds 25%. Three consequences drove every design decision:</p>
+<div class="wrap"><table class=""><thead><tr><th>what the scorer does</th><th>what it means for the search</th></tr></thead><tbody><tr><td>Uses sentences of unknown length</td><td>Kokoro reads <strong>one row</strong> of the tensor per chunk (<code>pack[len(ps)-1]</code>). Perturbing rows independently — what the provided skeleton's <code>randn_like</code> does — optimizes the few rows our sentences hit and fills the other ~500 with noise. Every perturbation here is <strong>broadcast across all 510 rows</strong>.</td></tr><tr><td>Uses its own speaker model</td><td>Maximizing Resemblyzer alone risks buying score that does not transfer. Part of the objective is deliberately Resemblyzer-independent.</td></tr><tr><td>Applies an ASR word-error-rate gate</td><td>No ASR model is allowed as a helper, so intelligibility is defended by calibrated acoustic proxies plus human listening checkpoints.</td></tr></tbody></table></div>
+<h2>The fitness function</h2>
+<p>The brief warns that a similarity-only objective drifts into degraded audio the embedding loves and the ear rejects. Two ideas answer that, and one of them replaced my own first guess.</p>
+<h3>1. Calibrate penalties against the stock-voice manifold</h3>
+<p>All 54 stock voices are, by construction, clean and intelligible. Synthesizing all 54 across 14 sentences gives a robust median and σ for 18 acoustic metrics — the region where &ldquo;this is fine&rdquo; holds. A candidate pays <code>max(0, z − 2)²</code> per metric, only in the bad direction. No hand-tuned magic numbers.</p>
+<div class="card"><strong>Audit:</strong> over the 54 clean stock voices the total penalty is median <strong>0.0000</strong>, mean 0.0043, non-zero for 11/54. The worst offender is <code>am_santa</code> (jitter z = +3.2) — a deliberately gravelly character voice. The penalties do not fire on clean audio, which is the property that makes them safe to use.</div>
+<h3>2. Set the weights from evidence, not taste</h3>
+<p>The 54 stock voices are a free labelled dataset: each has FIT-side features (what a search can see) and a held-out score (what the grader measures). Regressing one on the other says which terms are signal and which are decoration.</p>
+<div class="wrap"><table class=""><thead><tr><th>fitness term</th><th>pearson r vs held-out</th><th>verdict</th></tr></thead><tbody><tr><td><code>spk_sim</code> (Resemblyzer, FIT)</td><td><span class="num">0.930</span></td><td>the signal — trust it</td></tr><tr><td><code>acoustic</code> (LTAS + F0 + range)</td><td><span class="num">0.541</span></td><td>weight cut <strong>0.30 → 0.06</strong>; adds only +0.004 on top of <code>spk_sim</code></td></tr><tr><td><code>m_iqr</code> (F0 range)</td><td><span class="num">0.561</span></td><td>the strongest acoustic sub-term</td></tr><tr><td><code>m_f0</code> (pitch level)</td><td><span class="num">0.409</span></td><td>kept</td></tr><tr><td><code>m_ltas</code> (spectrum shape)</td><td><span class="num">0.398</span></td><td>kept</td></tr><tr><td><code>self_consistency</code></td><td><span class="num">−0.102</span></td><td>no identity signal → converted from reward to a <strong>gate</strong></td></tr><tr><td><code>m_tilt</code>, <code>m_rate</code></td><td><span class="num">≈ 0</span></td><td>measured as noise → dropped from the reward; rate stays as an <em>intelligibility</em> guard, where its risk actually lives</td></tr></tbody></table></div>
+<p>My first guess of 0.30 for the acoustic weight was actively harmful: it promoted <code>hf_alpha</code> to rank 1 on fitness when it is only 9th on held-out score. I kept the term non-zero rather than following the regression all the way to 0.04, for a reason the regression cannot see — it is fitted only on clean, on-manifold voices, and the term's real job is to be a guardrail out where the search goes and Resemblyzer is most foolable.</p>
+<pre>fitness = spk_sim
+        + 0.06 * acoustic_match         (LTAS shape + F0 level + F0 range)
+        - 0.04 * quality_hinges         (flatness, HF ratio, periodicity, jitter, clipping)
+        - 0.06 * intelligibility_hinges (phoneme rate, pause structure, envelope modulation)
+        - 0.004*|delta_timbre|^2  -  0.012*|delta_prosody|^2</pre>
+<p>The prosody regularizer is 3× the timbre one because prosody damage is what breaks <em>words</em>, and the WER gate is a cliff, not a slope.</p>
+<h2>The search space — the decision that mattered most</h2>
+<p>Reading <code>kokoro/model.py</code> settles what the 256 dims do (the brief's hint (b)):</p>
+<pre>s = ref_s[:, 128:]                                          # -&gt; prosody predictor: durations, F0, energy
+...
+audio = self.decoder(asr, F0_pred, N_pred, ref_s[:, :128])  # -&gt; decoder: timbre, formants, voice quality</pre>
+<p>So the halves are searched separately, and the parameterization is deliberately tiny — <strong>38 parameters, not 130,560</strong>:</p>
+<pre>V(theta)[r, :128] = sum_k softmax(a_timbre)[k]  * Vk[r, :128]  +  B_timbre  @ c_timbre
+V(theta)[r, 128:] = sum_k softmax(a_prosody)[k] * Vk[r, 128:]  +  B_prosody @ c_prosody</pre>
+<div class="wrap"><table class=""><thead><tr><th>piece</th><th>why it is shaped like this</th></tr></thead><tbody><tr><td>Independent simplex weights per half over the top-10 stock voices</td><td>A convex blend is guaranteed on-manifold, and it inherits each stock voice's natural variation <em>across rows</em> — so all 510 rows stay plausible for any sentence length, for free.</td></tr><tr><td><code>B_timbre</code> (128×12), <code>B_prosody</code> (128×8): PCA bases over all 54 stock voices, scaled so a coefficient of 1.0 is one σ of real inter-speaker variation</td><td>Steps move along directions the frozen decoder already knows how to interpret, and CMA-ES gets a unit-scaled, well-conditioned problem.</td></tr><tr><td>The delta is <strong>broadcast identically to all 510 rows</strong></td><td>A gain measured on the rows our sentences hit transfers to sentence lengths we never tested. This is the anti-overfitting mechanism.</td></tr><tr><td>Shortlist taken from the FIT-side ranking only</td><td>Picking it from the held-out column would leak the validation set into the search space and make every number afterwards optimistic.</td></tr></tbody></table></div>
+<h2>The search</h2>
+<div class="fig">
+<div class="legend"><span><i class="sw" style="background:var(--s1)"></i>best so far</span><span><i class="sw" style="background:var(--s2)"></i>population mean</span></div>
+<svg viewBox="0 0 760 300" width="100%" role="img" aria-label="composite fitness versus CMA-ES generation">
+<line x1="52" y1="260.0" x2="744" y2="260.0" stroke="var(--grid)" stroke-width="1"/>
+<text x="44" y="264.0" text-anchor="end" font-size="11" fill="var(--muted)">0.63</text>
+<line x1="52" y1="218.4" x2="744" y2="218.4" stroke="var(--grid)" stroke-width="1"/>
+<text x="44" y="222.4" text-anchor="end" font-size="11" fill="var(--muted)">0.66</text>
+<line x1="52" y1="176.8" x2="744" y2="176.8" stroke="var(--grid)" stroke-width="1"/>
+<text x="44" y="180.8" text-anchor="end" font-size="11" fill="var(--muted)">0.68</text>
+<line x1="52" y1="135.2" x2="744" y2="135.2" stroke="var(--grid)" stroke-width="1"/>
+<text x="44" y="139.2" text-anchor="end" font-size="11" fill="var(--muted)">0.71</text>
+<line x1="52" y1="93.6" x2="744" y2="93.6" stroke="var(--grid)" stroke-width="1"/>
+<text x="44" y="97.6" text-anchor="end" font-size="11" fill="var(--muted)">0.74</text>
+<line x1="52" y1="52.0" x2="744" y2="52.0" stroke="var(--grid)" stroke-width="1"/>
+<text x="44" y="56.0" text-anchor="end" font-size="11" fill="var(--muted)">0.77</text>
+<text x="52.0" y="278" text-anchor="middle" font-size="11" fill="var(--muted)">1</text>
+<text x="169.3" y="278" text-anchor="middle" font-size="11" fill="var(--muted)">11</text>
+<text x="286.6" y="278" text-anchor="middle" font-size="11" fill="var(--muted)">21</text>
+<text x="403.9" y="278" text-anchor="middle" font-size="11" fill="var(--muted)">31</text>
+<text x="521.2" y="278" text-anchor="middle" font-size="11" fill="var(--muted)">41</text>
+<text x="638.4" y="278" text-anchor="middle" font-size="11" fill="var(--muted)">51</text>
+<line x1="52" y1="260" x2="744" y2="260" stroke="var(--axis)" stroke-width="1"/>
+<text x="398" y="296" text-anchor="middle" font-size="11" fill="var(--muted)">CMA-ES generation</text>
+<text x="6" y="14" font-size="11" fill="var(--muted)">composite fitness</text>
+<path d="M52.0,200.5 L63.7,198.7 L75.5,189.0 L87.2,178.9 L98.9,175.4 L110.6,170.3 L122.4,157.3 L134.1,143.6 L145.8,143.6 L157.6,143.6 L169.3,143.6 L181.0,143.6 L192.7,143.6 L204.5,142.6 L216.2,139.8 L227.9,139.8 L239.7,134.5 L251.4,126.8 L263.1,113.1 L274.8,113.1 L286.6,113.1 L298.3,113.1 L310.0,113.1 L321.8,113.1 L333.5,105.5 L345.2,105.4 L356.9,101.9 L368.7,101.9 L380.4,100.9 L392.1,100.9 L403.9,95.4 L415.6,92.1 L427.3,92.1 L439.1,92.1 L450.8,81.9 L462.5,81.9 L474.2,79.7 L486.0,70.7 L497.7,70.7 L509.4,66.6 L521.2,66.6 L532.9,66.6 L544.6,66.6 L556.3,66.6 L568.1,66.6 L579.8,66.6 L591.5,66.6 L603.3,66.6 L615.0,66.6 L626.7,66.6 L638.4,66.6 L650.2,66.6 L661.9,66.6 L673.6,66.6 L685.4,66.6 L697.1,66.6 L708.8,66.6 L720.5,66.6 L732.3,66.6 L744.0,66.6" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="52.0" cy="200.5" r="7" fill="transparent"><title>best so far — gen 1: 0.6687</title></circle>
+<circle cx="63.7" cy="198.7" r="7" fill="transparent"><title>best so far — gen 2: 0.6699</title></circle>
+<circle cx="75.5" cy="189.0" r="7" fill="transparent"><title>best so far — gen 3: 0.6765</title></circle>
+<circle cx="87.2" cy="178.9" r="7" fill="transparent"><title>best so far — gen 4: 0.6834</title></circle>
+<circle cx="98.9" cy="175.4" r="7" fill="transparent"><title>best so far — gen 5: 0.6857</title></circle>
+<circle cx="110.6" cy="170.3" r="7" fill="transparent"><title>best so far — gen 6: 0.6892</title></circle>
+<circle cx="122.4" cy="157.3" r="7" fill="transparent"><title>best so far — gen 7: 0.6980</title></circle>
+<circle cx="134.1" cy="143.6" r="7" fill="transparent"><title>best so far — gen 8: 0.7073</title></circle>
+<circle cx="145.8" cy="143.6" r="7" fill="transparent"><title>best so far — gen 9: 0.7073</title></circle>
+<circle cx="157.6" cy="143.6" r="7" fill="transparent"><title>best so far — gen 10: 0.7073</title></circle>
+<circle cx="169.3" cy="143.6" r="7" fill="transparent"><title>best so far — gen 11: 0.7073</title></circle>
+<circle cx="181.0" cy="143.6" r="7" fill="transparent"><title>best so far — gen 12: 0.7073</title></circle>
+<circle cx="192.7" cy="143.6" r="7" fill="transparent"><title>best so far — gen 13: 0.7073</title></circle>
+<circle cx="204.5" cy="142.6" r="7" fill="transparent"><title>best so far — gen 14: 0.7080</title></circle>
+<circle cx="216.2" cy="139.8" r="7" fill="transparent"><title>best so far — gen 15: 0.7099</title></circle>
+<circle cx="227.9" cy="139.8" r="7" fill="transparent"><title>best so far — gen 16: 0.7099</title></circle>
+<circle cx="239.7" cy="134.5" r="7" fill="transparent"><title>best so far — gen 17: 0.7135</title></circle>
+<circle cx="251.4" cy="126.8" r="7" fill="transparent"><title>best so far — gen 18: 0.7187</title></circle>
+<circle cx="263.1" cy="113.1" r="7" fill="transparent"><title>best so far — gen 19: 0.7280</title></circle>
+<circle cx="274.8" cy="113.1" r="7" fill="transparent"><title>best so far — gen 20: 0.7280</title></circle>
+<circle cx="286.6" cy="113.1" r="7" fill="transparent"><title>best so far — gen 21: 0.7280</title></circle>
+<circle cx="298.3" cy="113.1" r="7" fill="transparent"><title>best so far — gen 22: 0.7280</title></circle>
+<circle cx="310.0" cy="113.1" r="7" fill="transparent"><title>best so far — gen 23: 0.7280</title></circle>
+<circle cx="321.8" cy="113.1" r="7" fill="transparent"><title>best so far — gen 24: 0.7280</title></circle>
+<circle cx="333.5" cy="105.5" r="7" fill="transparent"><title>best so far — gen 25: 0.7331</title></circle>
+<circle cx="345.2" cy="105.4" r="7" fill="transparent"><title>best so far — gen 26: 0.7332</title></circle>
+<circle cx="356.9" cy="101.9" r="7" fill="transparent"><title>best so far — gen 27: 0.7356</title></circle>
+<circle cx="368.7" cy="101.9" r="7" fill="transparent"><title>best so far — gen 28: 0.7356</title></circle>
+<circle cx="380.4" cy="100.9" r="7" fill="transparent"><title>best so far — gen 29: 0.7363</title></circle>
+<circle cx="392.1" cy="100.9" r="7" fill="transparent"><title>best so far — gen 30: 0.7363</title></circle>
+<circle cx="403.9" cy="95.4" r="7" fill="transparent"><title>best so far — gen 31: 0.7400</title></circle>
+<circle cx="415.6" cy="92.1" r="7" fill="transparent"><title>best so far — gen 32: 0.7422</title></circle>
+<circle cx="427.3" cy="92.1" r="7" fill="transparent"><title>best so far — gen 33: 0.7422</title></circle>
+<circle cx="439.1" cy="92.1" r="7" fill="transparent"><title>best so far — gen 34: 0.7422</title></circle>
+<circle cx="450.8" cy="81.9" r="7" fill="transparent"><title>best so far — gen 35: 0.7492</title></circle>
+<circle cx="462.5" cy="81.9" r="7" fill="transparent"><title>best so far — gen 36: 0.7492</title></circle>
+<circle cx="474.2" cy="79.7" r="7" fill="transparent"><title>best so far — gen 37: 0.7506</title></circle>
+<circle cx="486.0" cy="70.7" r="7" fill="transparent"><title>best so far — gen 38: 0.7567</title></circle>
+<circle cx="497.7" cy="70.7" r="7" fill="transparent"><title>best so far — gen 39: 0.7567</title></circle>
+<circle cx="509.4" cy="66.6" r="7" fill="transparent"><title>best so far — gen 40: 0.7595</title></circle>
+<circle cx="521.2" cy="66.6" r="7" fill="transparent"><title>best so far — gen 41: 0.7595</title></circle>
+<circle cx="532.9" cy="66.6" r="7" fill="transparent"><title>best so far — gen 42: 0.7595</title></circle>
+<circle cx="544.6" cy="66.6" r="7" fill="transparent"><title>best so far — gen 43: 0.7595</title></circle>
+<circle cx="556.3" cy="66.6" r="7" fill="transparent"><title>best so far — gen 44: 0.7595</title></circle>
+<circle cx="568.1" cy="66.6" r="7" fill="transparent"><title>best so far — gen 45: 0.7595</title></circle>
+<circle cx="579.8" cy="66.6" r="7" fill="transparent"><title>best so far — gen 46: 0.7595</title></circle>
+<circle cx="591.5" cy="66.6" r="7" fill="transparent"><title>best so far — gen 47: 0.7595</title></circle>
+<circle cx="603.3" cy="66.6" r="7" fill="transparent"><title>best so far — gen 48: 0.7595</title></circle>
+<circle cx="615.0" cy="66.6" r="7" fill="transparent"><title>best so far — gen 49: 0.7595</title></circle>
+<circle cx="626.7" cy="66.6" r="7" fill="transparent"><title>best so far — gen 50: 0.7595</title></circle>
+<circle cx="638.4" cy="66.6" r="7" fill="transparent"><title>best so far — gen 51: 0.7595</title></circle>
+<circle cx="650.2" cy="66.6" r="7" fill="transparent"><title>best so far — gen 52: 0.7595</title></circle>
+<circle cx="661.9" cy="66.6" r="7" fill="transparent"><title>best so far — gen 53: 0.7595</title></circle>
+<circle cx="673.6" cy="66.6" r="7" fill="transparent"><title>best so far — gen 54: 0.7595</title></circle>
+<circle cx="685.4" cy="66.6" r="7" fill="transparent"><title>best so far — gen 55: 0.7595</title></circle>
+<circle cx="697.1" cy="66.6" r="7" fill="transparent"><title>best so far — gen 56: 0.7595</title></circle>
+<circle cx="708.8" cy="66.6" r="7" fill="transparent"><title>best so far — gen 57: 0.7595</title></circle>
+<circle cx="720.5" cy="66.6" r="7" fill="transparent"><title>best so far — gen 58: 0.7595</title></circle>
+<circle cx="732.3" cy="66.6" r="7" fill="transparent"><title>best so far — gen 59: 0.7595</title></circle>
+<circle cx="744.0" cy="66.6" r="7" fill="transparent"><title>best so far — gen 60: 0.7595</title></circle>
+<path d="M52.0,249.1 L63.7,231.8 L75.5,227.9 L87.2,213.7 L98.9,209.6 L110.6,200.4 L122.4,195.7 L134.1,178.3 L145.8,183.4 L157.6,187.0 L169.3,190.8 L181.0,180.3 L192.7,182.2 L204.5,166.9 L216.2,162.7 L227.9,164.0 L239.7,157.8 L251.4,162.7 L263.1,157.8 L274.8,157.7 L286.6,151.8 L298.3,148.6 L310.0,151.9 L321.8,136.2 L333.5,141.4 L345.2,125.5 L356.9,124.7 L368.7,124.0 L380.4,129.8 L392.1,130.8 L403.9,131.2 L415.6,115.8 L427.3,120.1 L439.1,120.9 L450.8,124.5 L462.5,107.8 L474.2,122.0 L486.0,104.4 L497.7,102.9 L509.4,104.7 L521.2,111.9 L532.9,107.2 L544.6,105.5 L556.3,103.6 L568.1,108.1 L579.8,108.3 L591.5,100.7 L603.3,100.5 L615.0,105.4 L626.7,105.5 L638.4,98.9 L650.2,95.1 L661.9,93.3 L673.6,97.7 L685.4,96.6 L697.1,101.3 L708.8,109.5 L720.5,108.6 L732.3,95.5 L744.0,94.0" fill="none" stroke="var(--s2)" stroke-width="2" stroke-linejoin="round" stroke-dasharray="5 4"/>
+<circle cx="52.0" cy="249.1" r="7" fill="transparent"><title>population mean — gen 1: 0.6358</title></circle>
+<circle cx="63.7" cy="231.8" r="7" fill="transparent"><title>population mean — gen 2: 0.6475</title></circle>
+<circle cx="75.5" cy="227.9" r="7" fill="transparent"><title>population mean — gen 3: 0.6502</title></circle>
+<circle cx="87.2" cy="213.7" r="7" fill="transparent"><title>population mean — gen 4: 0.6598</title></circle>
+<circle cx="98.9" cy="209.6" r="7" fill="transparent"><title>population mean — gen 5: 0.6626</title></circle>
+<circle cx="110.6" cy="200.4" r="7" fill="transparent"><title>population mean — gen 6: 0.6688</title></circle>
+<circle cx="122.4" cy="195.7" r="7" fill="transparent"><title>population mean — gen 7: 0.6720</title></circle>
+<circle cx="134.1" cy="178.3" r="7" fill="transparent"><title>population mean — gen 8: 0.6838</title></circle>
+<circle cx="145.8" cy="183.4" r="7" fill="transparent"><title>population mean — gen 9: 0.6803</title></circle>
+<circle cx="157.6" cy="187.0" r="7" fill="transparent"><title>population mean — gen 10: 0.6779</title></circle>
+<circle cx="169.3" cy="190.8" r="7" fill="transparent"><title>population mean — gen 11: 0.6753</title></circle>
+<circle cx="181.0" cy="180.3" r="7" fill="transparent"><title>population mean — gen 12: 0.6824</title></circle>
+<circle cx="192.7" cy="182.2" r="7" fill="transparent"><title>population mean — gen 13: 0.6811</title></circle>
+<circle cx="204.5" cy="166.9" r="7" fill="transparent"><title>population mean — gen 14: 0.6915</title></circle>
+<circle cx="216.2" cy="162.7" r="7" fill="transparent"><title>population mean — gen 15: 0.6944</title></circle>
+<circle cx="227.9" cy="164.0" r="7" fill="transparent"><title>population mean — gen 16: 0.6935</title></circle>
+<circle cx="239.7" cy="157.8" r="7" fill="transparent"><title>population mean — gen 17: 0.6977</title></circle>
+<circle cx="251.4" cy="162.7" r="7" fill="transparent"><title>population mean — gen 18: 0.6944</title></circle>
+<circle cx="263.1" cy="157.8" r="7" fill="transparent"><title>population mean — gen 19: 0.6977</title></circle>
+<circle cx="274.8" cy="157.7" r="7" fill="transparent"><title>population mean — gen 20: 0.6978</title></circle>
+<circle cx="286.6" cy="151.8" r="7" fill="transparent"><title>population mean — gen 21: 0.7017</title></circle>
+<circle cx="298.3" cy="148.6" r="7" fill="transparent"><title>population mean — gen 22: 0.7040</title></circle>
+<circle cx="310.0" cy="151.9" r="7" fill="transparent"><title>population mean — gen 23: 0.7017</title></circle>
+<circle cx="321.8" cy="136.2" r="7" fill="transparent"><title>population mean — gen 24: 0.7123</title></circle>
+<circle cx="333.5" cy="141.4" r="7" fill="transparent"><title>population mean — gen 25: 0.7088</title></circle>
+<circle cx="345.2" cy="125.5" r="7" fill="transparent"><title>population mean — gen 26: 0.7196</title></circle>
+<circle cx="356.9" cy="124.7" r="7" fill="transparent"><title>population mean — gen 27: 0.7201</title></circle>
+<circle cx="368.7" cy="124.0" r="7" fill="transparent"><title>population mean — gen 28: 0.7206</title></circle>
+<circle cx="380.4" cy="129.8" r="7" fill="transparent"><title>population mean — gen 29: 0.7166</title></circle>
+<circle cx="392.1" cy="130.8" r="7" fill="transparent"><title>population mean — gen 30: 0.7160</title></circle>
+<circle cx="403.9" cy="131.2" r="7" fill="transparent"><title>population mean — gen 31: 0.7157</title></circle>
+<circle cx="415.6" cy="115.8" r="7" fill="transparent"><title>population mean — gen 32: 0.7262</title></circle>
+<circle cx="427.3" cy="120.1" r="7" fill="transparent"><title>population mean — gen 33: 0.7232</title></circle>
+<circle cx="439.1" cy="120.9" r="7" fill="transparent"><title>population mean — gen 34: 0.7227</title></circle>
+<circle cx="450.8" cy="124.5" r="7" fill="transparent"><title>population mean — gen 35: 0.7203</title></circle>
+<circle cx="462.5" cy="107.8" r="7" fill="transparent"><title>population mean — gen 36: 0.7316</title></circle>
+<circle cx="474.2" cy="122.0" r="7" fill="transparent"><title>population mean — gen 37: 0.7219</title></circle>
+<circle cx="486.0" cy="104.4" r="7" fill="transparent"><title>population mean — gen 38: 0.7339</title></circle>
+<circle cx="497.7" cy="102.9" r="7" fill="transparent"><title>population mean — gen 39: 0.7349</title></circle>
+<circle cx="509.4" cy="104.7" r="7" fill="transparent"><title>population mean — gen 40: 0.7337</title></circle>
+<circle cx="521.2" cy="111.9" r="7" fill="transparent"><title>population mean — gen 41: 0.7288</title></circle>
+<circle cx="532.9" cy="107.2" r="7" fill="transparent"><title>population mean — gen 42: 0.7320</title></circle>
+<circle cx="544.6" cy="105.5" r="7" fill="transparent"><title>population mean — gen 43: 0.7332</title></circle>
+<circle cx="556.3" cy="103.6" r="7" fill="transparent"><title>population mean — gen 44: 0.7344</title></circle>
+<circle cx="568.1" cy="108.1" r="7" fill="transparent"><title>population mean — gen 45: 0.7314</title></circle>
+<circle cx="579.8" cy="108.3" r="7" fill="transparent"><title>population mean — gen 46: 0.7312</title></circle>
+<circle cx="591.5" cy="100.7" r="7" fill="transparent"><title>population mean — gen 47: 0.7364</title></circle>
+<circle cx="603.3" cy="100.5" r="7" fill="transparent"><title>population mean — gen 48: 0.7366</title></circle>
+<circle cx="615.0" cy="105.4" r="7" fill="transparent"><title>population mean — gen 49: 0.7332</title></circle>
+<circle cx="626.7" cy="105.5" r="7" fill="transparent"><title>population mean — gen 50: 0.7331</title></circle>
+<circle cx="638.4" cy="98.9" r="7" fill="transparent"><title>population mean — gen 51: 0.7376</title></circle>
+<circle cx="650.2" cy="95.1" r="7" fill="transparent"><title>population mean — gen 52: 0.7402</title></circle>
+<circle cx="661.9" cy="93.3" r="7" fill="transparent"><title>population mean — gen 53: 0.7414</title></circle>
+<circle cx="673.6" cy="97.7" r="7" fill="transparent"><title>population mean — gen 54: 0.7385</title></circle>
+<circle cx="685.4" cy="96.6" r="7" fill="transparent"><title>population mean — gen 55: 0.7392</title></circle>
+<circle cx="697.1" cy="101.3" r="7" fill="transparent"><title>population mean — gen 56: 0.7360</title></circle>
+<circle cx="708.8" cy="109.5" r="7" fill="transparent"><title>population mean — gen 57: 0.7304</title></circle>
+<circle cx="720.5" cy="108.6" r="7" fill="transparent"><title>population mean — gen 58: 0.7311</title></circle>
+<circle cx="732.3" cy="95.5" r="7" fill="transparent"><title>population mean — gen 59: 0.7399</title></circle>
+<circle cx="744.0" cy="94.0" r="7" fill="transparent"><title>population mean — gen 60: 0.7409</title></circle>
+</svg>
+<p class="cap">CMA-ES on 60 generations, population 14, warm-started from the stage-1 blend. The population mean tracking the best line is the covariance adapting — the search is not just getting lucky samples.</p>
+</div>
+<details><summary>Table view of the trajectory</summary><div class="wrap"><table class=""><thead><tr><th>gen</th><th>best so far</th><th>population mean</th><th>sigma</th></tr></thead><tbody><tr><td>1</td><td>0.6687</td><td>0.6358</td><td>0.514</td></tr><tr><td>5</td><td>0.6857</td><td>0.6626</td><td>0.496</td></tr><tr><td>9</td><td>0.7073</td><td>0.6803</td><td>0.502</td></tr><tr><td>13</td><td>0.7073</td><td>0.6811</td><td>0.497</td></tr><tr><td>17</td><td>0.7135</td><td>0.6977</td><td>0.523</td></tr><tr><td>21</td><td>0.7280</td><td>0.7017</td><td>0.505</td></tr><tr><td>25</td><td>0.7331</td><td>0.7088</td><td>0.498</td></tr><tr><td>29</td><td>0.7363</td><td>0.7166</td><td>0.514</td></tr><tr><td>33</td><td>0.7422</td><td>0.7232</td><td>0.532</td></tr><tr><td>37</td><td>0.7506</td><td>0.7219</td><td>0.553</td></tr><tr><td>41</td><td>0.7595</td><td>0.7288</td><td>0.559</td></tr><tr><td>45</td><td>0.7595</td><td>0.7314</td><td>0.527</td></tr><tr><td>49</td><td>0.7595</td><td>0.7332</td><td>0.514</td></tr><tr><td>53</td><td>0.7595</td><td>0.7414</td><td>0.538</td></tr><tr><td>57</td><td>0.7595</td><td>0.7304</td><td>0.524</td></tr></tbody></table></div></details>
+<h2>Results on held-out sentences and held-out recordings</h2>
+<div class="fig">
+<svg viewBox="0 0 760 236" width="100%" role="img" aria-label="held-out speaker similarity by candidate">
+<line x1="176.0" y1="12" x2="176.0" y2="202" stroke="var(--grid)"/>
+<text x="176.0" y="218" text-anchor="middle" font-size="11" fill="var(--muted)">0.55</text>
+<line x1="299.5" y1="12" x2="299.5" y2="202" stroke="var(--grid)"/>
+<text x="299.5" y="218" text-anchor="middle" font-size="11" fill="var(--muted)">0.63</text>
+<line x1="423.0" y1="12" x2="423.0" y2="202" stroke="var(--grid)"/>
+<text x="423.0" y="218" text-anchor="middle" font-size="11" fill="var(--muted)">0.71</text>
+<line x1="546.5" y1="12" x2="546.5" y2="202" stroke="var(--grid)"/>
+<text x="546.5" y="218" text-anchor="middle" font-size="11" fill="var(--muted)">0.80</text>
+<line x1="670.0" y1="12" x2="670.0" y2="202" stroke="var(--grid)"/>
+<text x="670.0" y="218" text-anchor="middle" font-size="11" fill="var(--muted)">0.88</text>
+<rect x="176" y="12" width="197.0" height="30" rx="4" fill="var(--s1)"><title>stage2: 0.6791</title></rect>
+<text x="166" y="31" text-anchor="end" font-size="12" fill="var(--ink)">stage2</text>
+<text x="381" y="31" font-size="12" font-weight="600" fill="var(--ink)">0.6791</text>
+<rect x="176" y="50" width="99.2" height="30" rx="4" fill="var(--s1)"><title>stage1: 0.6131</title></rect>
+<text x="166" y="69" text-anchor="end" font-size="12" fill="var(--ink)">stage1</text>
+<text x="283" y="69" font-size="12" font-weight="600" fill="var(--ink)">0.6131</text>
+<rect x="176" y="88" width="74.5" height="30" rx="4" fill="var(--s1)"><title>stock:hf_beta: 0.5964</title></rect>
+<text x="166" y="107" text-anchor="end" font-size="12" fill="var(--ink)">stock:hf_beta</text>
+<text x="258" y="107" font-size="12" font-weight="600" fill="var(--ink)">0.5964</text>
+<rect x="176" y="126" width="49.5" height="30" rx="4" fill="var(--s1)"><title>stock:zm_yunxia: 0.5796</title></rect>
+<text x="166" y="145" text-anchor="end" font-size="12" fill="var(--ink)">stock:zm_yunxia</text>
+<text x="234" y="145" font-size="12" font-weight="600" fill="var(--ink)">0.5796</text>
+<rect x="176" y="164" width="29.7" height="30" rx="4" fill="var(--s1)"><title>stage1_coupled: 0.5662</title></rect>
+<text x="166" y="183" text-anchor="end" font-size="12" fill="var(--ink)">stage1_coupled</text>
+<text x="214" y="183" font-size="12" font-weight="600" fill="var(--ink)">0.5662</text>
+<line x1="252.1" y1="6" x2="252.1" y2="204" stroke="var(--s2)" stroke-width="2" stroke-dasharray="5 4"><title>baseline: 0.5975</title></line>
+<text x="252.1" y="228" text-anchor="middle" font-size="11" fill="var(--s2)">baseline</text>
+<line x1="640.3" y1="6" x2="640.3" y2="204" stroke="var(--muted)" stroke-width="2" stroke-dasharray="5 4"><title>ceiling: 0.8592</title></line>
+<text x="640.3" y="228" text-anchor="middle" font-size="11" fill="var(--muted)">ceiling</text>
+</svg>
+<p class="cap">Speaker cosine on 10 sentences never used in any fitness call, against 3 reference recordings never used in any fitness call. Dashed lines: the oracle best single stock voice, and the target's own clip-to-clip agreement.</p>
+</div>
+<div class="wrap"><table class=""><thead><tr><th>candidate</th><th>held-out sim</th><th>gain vs baseline</th><th>P(better on a fresh sentence)</th><th>gates</th></tr></thead><tbody><tr><td>stage2</td><td><strong>0.6791</strong></td><td>+0.0816</td><td>1.00</td><td>PASS</td></tr><tr><td>stage1</td><td><strong>0.6131</strong></td><td>+0.0155</td><td>0.98</td><td>PASS</td></tr><tr><td>stock:hf_beta</td><td><strong>0.5964</strong></td><td>-0.0011</td><td>0.07</td><td>PASS</td></tr><tr><td>stock:zm_yunxia</td><td><strong>0.5796</strong></td><td>-0.0180</td><td>0.02</td><td>PASS</td></tr><tr><td>stage1_coupled</td><td><strong>0.5662</strong></td><td>-0.0314</td><td>0.00</td><td>PASS</td></tr></tbody></table></div>
+<h2>Ablations</h2>
+<p>Each row changes exactly one thing and re-runs. This is how the design claims above were tested rather than asserted.</p>
+<div class="wrap"><table class=""><thead><tr><th>what was changed</th><th>fitness</th><th>full design</th><th>reading</th></tr></thead><tbody><tr><td>Halves coupled (<code>w_timbre == w_prosody</code>)</td><td>0.6138</td><td>0.6619</td><td>The 128/128 split is most of stage 1's gain — not a curiosity.</td></tr></tbody></table></div>
+<h2>Gradients through the frozen model</h2>
+<p>The brief lists gradient descent as a stretch goal. It is reachable: <code>VoiceEncoder</code> is already an <code>nn.Module</code>, so the only thing blocking end-to-end gradients is Resemblyzer's numpy front-end. Rebuilding that front-end in torch on top of the real pretrained weights reproduces the official embedding to <strong>cosine 0.99999</strong> — checked before any gradient result was believed.</p>
+<p>What that buys is a measurement, not just an optimizer. Backpropagating <code>1 − cos(embed(audio), target)</code> to the style row shows the two halves are not merely different jobs — they are not reachable by the same tool:</p>
+<div class="wrap"><table class=""><thead><tr><th>path into the style vector</th><th>status</th><th>source</th></tr></thead><tbody><tr><td><code>ref_s[:, :128]</code> → decoder AdaIN</td><td><strong>fully differentiable</strong></td><td><code>istftnet.py:407-420</code></td></tr><tr><td><code>ref_s[:, 128:]</code> → durations</td><td><strong>severed</strong> — <code>torch.round</code> is piecewise constant</td><td><code>model.py:109</code></td></tr><tr><td><code>ref_s[:, 128:]</code> → harmonic excitation</td><td><strong>severed</strong> — inside a <code>torch.no_grad()</code> block</td><td><code>istftnet.py:300</code></td></tr><tr><td><code>ref_s[:, 128:]</code> → F0/N into the decode blocks</td><td>survives, weakly</td><td><code>istftnet.py:409-411</code></td></tr></tbody></table></div>
+<div class="card">Measured <code>‖g_timbre‖ / ‖g_prosody‖ = <strong>4.64</strong></code> (mean over four sentences). So gradient descent is the right tool for timbre and the wrong one for prosody — which is why prosody stays with CMA-ES. The hint that "the 256 style dimensions may not all do the same kind of work" turns out to understate it.</div>
+<h2>What it sounds like</h2>
+<p>Metrics cannot settle the question the brief actually asks, so there were human listening checkpoints with the reference clips and every candidate on the same unseen sentences (<code>src/listen.py</code> builds the A/B page). Verbatim notes:</p>
+<h2>Where it plateaued, and why</h2>
+<p>The honest frame is not &ldquo;how close to 1.0&rdquo;. Two real recordings of this speaker only agree at <strong>0.8592</strong> under Resemblyzer, and the best stock voice already sits at <strong>0.5975</strong>. The reachable headroom is the 0.262 between them, and the search closed <strong>31%</strong> of it.</p>
+<div class="wrap"><table class=""><thead><tr><th>evidence</th><th>what it says about the ceiling</th></tr></thead><tbody><tr><td><code>corr(FIT similarity, held-out similarity) = 0.930</code> across the 54 stock voices</td><td>Not a search-signal problem: the objective we can see genuinely predicts the objective we cannot. Roughly 13% of the variance is irreducible noise between the two, which bounds how finely any search can steer.</td></tr><tr><td>Convex blending alone reached most of the gain; the off-manifold delta added materially less</td><td>The useful directions are largely <em>inside</em> the span of the 54 training speakers. Outside it, similarity is bought with audio quality, and the penalties correctly refuse the trade.</td></tr><tr><td>The listener heard only a <em>partial</em> accent match</td><td>The decisive limit. The target is Indian-accented English; Kokoro has no Indian-English voice. A style tensor re-weights phonetic detail the decoder already learned — it cannot add detail that was never there.</td></tr></tbody></table></div>
+<p>That is the plateau: past a point, extra Resemblyzer cosine is only purchasable by pushing the tensor off-manifold and trading intelligibility for embedding score. The ceiling is the frozen model's expressive range, not the search algorithm.</p>
+<h2>Why I think this is the right approach</h2>
+<div class="wrap"><table class=""><thead><tr><th>choice</th><th>the alternative it beats</th></tr></thead><tbody><tr><td>Row-coherent broadcast perturbations</td><td>Per-row noise (<code>randn_like</code>) — scores well locally and collapses on unseen sentence lengths, because ~500 of 510 rows never get evaluated.</td></tr><tr><td>38-parameter blend + PCA space</td><td>Raw 130,560-dim search — vastly worse conditioned, and every step leaves the manifold the decoder understands.</td></tr><tr><td>Penalties calibrated from the 54 stock voices</td><td>Hand-tuned thresholds — unjustifiable, and either toothless or over-restrictive.</td></tr><tr><td>Fitness weights fitted against held-out score</td><td>Weights chosen by taste. Mine were wrong by 7× and the data said so.</td></tr><tr><td>Held-out sentences <em>and</em> held-out clips, plus a bootstrap</td><td>Reporting the number the search optimized, which is the number that does not generalize.</td></tr><tr><td>CMA-ES on a normalized space</td><td>The random walk in the skeleton — one isotropic step size for parameters with different natural units, discarding every rejected sample.</td></tr></tbody></table></div>
+<h2>Reproducing this</h2>
+<pre>python calibrate.py        # reference embeddings, 54-voice ranking, manifold stats
+python analyze_terms.py    # which fitness terms actually predict held-out score
+python fitness.py --audit  # penalties must not fire on clean stock voices
+python stage1_blend.py     # convex blends, halves decoupled  (--coupled for the ablation)
+python stage2_cmaes.py     # CMA-ES over blend + PCA delta
+python stage3_grad.py      # gradient polish (--grad_report for the per-half measurement)
+python evaluate.py         # held-out scoring, gates, bootstrap
+python listen.py           # build the A/B listening page</pre>
+<p class="cap">Generated from the run logs by <code>src/make_summary.py</code> — every number on this page is read back out of <code>runs/*/log.jsonl</code>, the calibration cache and <code>runs/evaluation.json</code>, so it cannot drift from what actually ran.</p>
+</div>

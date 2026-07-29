@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+# Kokoro weights: 327 MB, over GitHub's 100 MB per-file limit.
+# Ships with the handout kit (tts_handout.zip) — not ours to redistribute.
+kokoro_assets/*.pth
+# Search byproducts: audio + feature caches, regenerable from the code.
+runs/cache/
+runs/**/*.wav
+runs/listen_pack*/
